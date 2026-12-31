@@ -4,8 +4,8 @@ This document lists the electronic parts of the board and describes how they tal
 
 ## Decisions
 
-- One supply voltage: 3.3 V. A USB 5 V 2 A charger with a USB-A to USB-C cable powers the ESP32-S3-DevKitC-1, and its onboard regulator gives 3.3 V to every chip. (A USB-C to USB-C cable may give no power: the DevKitC-1 may lack the CC pull-down resistors that a USB-C charger needs. Test it at stage 1 before you depend on it.) No separate power supply, no level shifter. The HT16K33 runs below its datasheet minimum (4.5 V); a bench test (see "Build and test order", stage 3) confirms the LED brightness. The fallback is the HT16K33 at 5 V behind a BSS138 I2C level shifter.
-- Microcontroller: ESP32-S3-DevKitC-1-N8R8 (8 MB flash, 8 MB PSRAM). The QT Py ESP32-S3 stays as a spare. With PSRAM, the 100 KB heap target in ARCHITECTURE.md is a lower bound, not a limit.
+- DECISION (2026-12-31): one power source, two rails. A USB 5 V 2 A charger with a USB-A to USB-C cable powers the ESP32-S3-DevKitC-1. (A USB-C to USB-C cable may give no power: the DevKitC-1 may lack the CC pull-down resistors that a USB-C charger needs. Test it at stage 1.) The onboard regulator gives 3.3 V to the ESP32, the PCF8575 modules, and the OLED. The HT16K33 takes 5 V from the DevKitC 5V pin, inside its 4.5 to 5.5 V datasheet range, behind a BSS138 bidirectional I2C level shifter module. A 100 µF electrolytic capacitor on the 5 V rail next to the HT16K33 supplies the LED scan pulses. Reasons: the LED current is then in spec (25 mA pulses, full brightness), and it comes from the 5 V rail, so the 3.3 V regulator peak falls from 730 mA to 530 mA against its 800 mA rating. Cost: one module, one capacitor, 14 joints, four extra wires. The 3.3 V-only option (HT16K33 below its minimum voltage, dimmer, untested current) was rejected.
+- Microcontroller: an ESP32-S3-DevKitC-1 board or a pin-compatible copy. Espressif's own N8R8 variant is end of life at DigiKey and Mouser (2026-12-31). Buy either the Espressif ESP32-S3-DevKitC-1-N16R8 (16 MB flash, 8 MB PSRAM, same pinout) or the Waveshare ESP32-S3-DEV-KIT-N8R8 with headers (same ESP32-S3-WROOM-1-N8R8 module, same pinout, The Pi Hut). Both run the same MicroPython build. The QT Py ESP32-S3 stays as a spare. With PSRAM, the 100 KB heap target in ARCHITECTURE.md is a lower bound, not a limit.
 - Reed switches: 64, one per square, read by four PCF8575 I2C expanders. Each chip reads two ranks and returns 2 bytes with no register setup. The MCP23017 was rejected: since datasheet revision D (June 2022) Microchip lists GPA7 and GPB7 as output only, so the chip has 14 inputs, not 16. An 8 × 8 diode matrix on 16 GPIO was rejected: it saves 4 modules and about 12 joints but adds 64 diodes with a polarity, a scan loop, and uses 16 GPIO.
 - Buttons: 10, each on one ESP32 GPIO with the internal pull-up.
 - LEDs: 81 single-colour 3 mm LEDs, one at each square corner (9 × 9 grid), driven by the HT16K33 LED matrix driver over I2C. Addressable RGB LEDs were rejected: 4 legs per LED (324 joints against 162), a 5 V data line, and a chain that stops at a dead LED.
@@ -19,9 +19,10 @@ This document lists the electronic parts of the board and describes how they tal
         |
         v
  +------------------------------+          Wi-Fi           +--------------------+
- | ESP32-S3-DevKitC-1-N8R8      |<------------------------>| Raspberry Pi 4     |
+ | ESP32-S3-DevKitC-1 (N16R8)   |<------------------------>| Raspberry Pi 4     |
  |  5 V -> 3.3 V regulator      |   HTTP POST /move        |  Docker: Rodent IV |
- |  3V3 pin feeds every chip    |   HTTP GET /personalities|  pibot:8030        |
+ |  3V3 pin: PCF8575 x4, OLED   |   HTTP GET /personalities|  pibot:8030        |
+ |  5V pin: HT16K33 + 100 uF    |                          |                    |
  |                              |                          +--------------------+
  |  GPIO 4..9, 15..18 <-- 10 buttons (to GND, internal pull-up)
  |  GPIO 38 --> onboard status LED (WS2812)
@@ -30,10 +31,13 @@ This document lists the electronic parts of the board and describes how they tal
         |  I2C, 3.3 V, 400 kHz, module pull-ups only
         +-----+-----------+-----------+-----------+-----------+-----------+
               |           |           |           |           |           |
-         PCF8575     PCF8575     PCF8575     PCF8575     HT16K33     SSD1306
-          0x20        0x21        0x22        0x23        0x70        0x3C
-        ranks 1-2   ranks 3-4   ranks 5-6   ranks 7-8   81 LEDs    display
-         16 reeds    16 reeds    16 reeds    16 reeds   16 x 8 matrix 128 x 32
+         PCF8575     PCF8575     PCF8575     PCF8575     SSD1306    BSS138 level
+          0x20        0x21        0x22        0x23        0x3C      shifter module
+        ranks 1-2   ranks 3-4   ranks 5-6   ranks 7-8    display    3.3 V | 5 V
+         16 reeds    16 reeds    16 reeds    16 reeds    128 x 32         |
+                                                                       HT16K33 at 5 V
+                                                                        0x70, 81 LEDs
+                                                                      16 x 8 matrix
 ```
 
 Data flow: reed switches → PCF8575 → sensor driver → occupancy map → controller → `Output` → display driver (SSD1306), LED driver (HT16K33), engine client (Wi-Fi). Buttons → button driver → controller.
@@ -42,12 +46,12 @@ Data flow: reed switches → PCF8575 → sensor driver → occupancy map → con
 
 | Part | Qty | Have | What it is for |
 |---|---|---|---|
-| ESP32-S3-DevKitC-1-N8R8 | 1 | No | Runs the controller and the drivers. Talks to `pibot` over Wi-Fi. Genuine Espressif board, DigiKey UK. |
+| ESP32-S3-DevKitC-1-N16R8 (Espressif, DigiKey or Mouser) or Waveshare ESP32-S3-DEV-KIT-N8R8 with headers (The Pi Hut) | 1 | No | Runs the controller and the drivers. Talks to `pibot` over Wi-Fi. The N8R8 Espressif board is end of life. |
 | PCF8575 breakout module, 16-bit I2C expander | 4 | No | Reads the 64 reed switches, 16 per module. Returns the occupancy map as 8 bytes. Addresses 0x20 to 0x23 by the A0 to A2 jumpers. Must be the PCF8575 (2.5 to 5.5 V), not the PCF8575C (4.5 V minimum). |
 | Reed switch, normally open, glass, about 2 × 14 mm, 10 to 15 AT | 72 | Trial set | One under each square. Closes when a piece with a magnet stands on it. 64 plus spares. Do not bend the leads at the glass body. |
 | Neodymium disc magnet, 6 × 2 mm or 10 × 3 mm, N42 | 40 | Trial set, 20 of each size | One in the base of each piece. 32 plus spares for promotion pieces. Stage 4 selects the size. |
 | HT16K33 breakout | 1 | Yes | Drives the 81 corner LEDs over I2C. Constant current, so no resistors. Address 0x70. |
-| LED, 3 mm, diffused, red, 2000 mcd or more | 100 | Trial set | One at each square corner, flush in a 3 mm hole. Shows the highlight. 81 plus spares. Red has the lowest forward voltage, which matters at 3.3 V. |
+| LED, 3 mm, diffused, red, 2000 mcd or more | 100 | Trial set | One at each square corner, flush in a 3 mm hole. Shows the highlight. 81 plus spares. Red, so the matrix stays well inside the driver's voltage headroom. |
 | SSD1306 OLED, 128 × 32, I2C | 1 | No | The display: one line of 16 characters. Address 0x3C. |
 | Push button | 10 | Yes | confirm, undo, promote_q, promote_r, promote_b, promote_n, side, personality, strength, think_time. One GPIO each. |
 | USB charger, 5 V 2 A, USB-A socket, and a USB-A to USB-C cable under 1 m | 1 | Check | Powers everything through the DevKitC USB port. |
@@ -56,7 +60,8 @@ Data flow: reed switches → PCF8575 → sensor driver → occupancy map → con
 | Hook-up wire, 22 to 24 AWG, plus bare tinned bus wire and enamelled bus wire | 1 roll each | Check | Bus wires for the reed grounds and the LED matrix; bare in one direction, enamelled in the other, so the wires cross without a short. |
 | Pre-crimped Dupont ribbon, female, 1 × 12 way | 2 | No | I2C, 3V3, GND, and the 10 button lines to the DevKitC header with no solder at the ESP32 end. |
 | Raspberry Pi 4, 4 GB | 1 | Yes | Runs Rodent IV in Docker at `pibot:8030`. |
-| BSS138 I2C level shifter module | 0 | No | Fallback only, if the HT16K33 is too dim at 3.3 V. |
+| BSS138 bidirectional I2C level shifter module, 4 channel | 1 | No | Joins the 3.3 V I2C bus to the HT16K33 at 5 V. Two of its four channels used. |
+| Capacitor, 100 µF electrolytic, 10 V or more | 1 | Check | On the 5 V rail next to the HT16K33. Supplies the LED scan pulses. |
 | SN74HCT245N | 0 | Yes (2) | Not needed. |
 | QT Py ESP32-S3 | 0 | Yes | Not needed. Spare. |
 
@@ -69,19 +74,36 @@ Purchases so far (trial sets):
 | Magnets, 6 mm × 2 mm, N42, 0.76 kg pull, pack of 20 | magnetexpert.com | First choice: small enough for a pawn base. |
 | Magnets, 10 mm × 3 mm, N42, 2.1 kg pull, pack of 20 | magnetexpert.com | Fallback if the 6 mm magnet does not close the reed through the board top. |
 | Reed switches, Standex-Meder, 10 W | CPC | Quantity in the trial set to confirm; stage 4 needs 8. |
-| SN74HCT245N × 2 | CPC | Not needed in the 3.3 V design. |
+| SN74HCT245N × 2 | CPC | Not needed. |
 
 ## Power
 
-| Load | Current at 3.3 V | Note |
+| Load on the 3.3 V rail | Current | Note |
 |---|---|---|
 | ESP32-S3 module | 100 mA typical, 500 mA peak | Wi-Fi transmit bursts. |
-| HT16K33 and LEDs | 200 mA peak | At 3.3 V the ROW sources give under 25 mA each. Peak is one COM line with up to 16 LEDs on, for 1/9 of the time. |
 | SSD1306 | 20 mA | |
 | PCF8575 × 4 | 10 mA worst case | Each closed reed sinks the weak pull-up current, 30 to 300 µA by the datasheet; 32 pieces × 300 µA = 9.6 mA. |
-| Total | about 730 mA peak, 150 mA typical | The DevKitC regulator is an SGM2212-3.3, rated 800 mA. The peak lasts for one Wi-Fi burst, so the regulator dissipation stays near 0.4 W on average. The charger gives 2 A at 5 V. |
+| Total | about 530 mA peak, 150 mA typical | The DevKitC regulator is an SGM2212-3.3, rated 800 mA. The peak lasts for one Wi-Fi burst; the average dissipation is about 0.3 W. |
 
-Every chip takes 3.3 V from the DevKitC 3V3 pin and ground from a GND pin. Each chip has a 100 nF capacitor across its supply pins. The 5V pin of the DevKitC stays unused in the 3.3 V design.
+| Load on the 5 V rail | Current | Note |
+|---|---|---|
+| HT16K33 and LEDs | 400 mA peak, under 40 mA average | Peak is one COM line with 16 LEDs at 25 mA for 1/9 of the time. The 100 µF capacitor supplies the pulse. |
+| 3.3 V regulator input | 530 mA peak, 150 mA typical | |
+| Total from the charger | under 1 A peak, about 0.2 A average | The charger gives 2 A. |
+
+The PCF8575 modules, the OLED, and the level shifter LV side take 3.3 V from the DevKitC 3V3 pin. The HT16K33 and the level shifter HV side take 5 V from the DevKitC 5V pin, which is the USB input before the regulator. All grounds join at the DevKitC GND pins. Each chip has a 100 nF capacitor across its supply pins, and the HT16K33 also has the 100 µF electrolytic (positive lead to 5 V).
+
+Level shifter wiring:
+
+| From | To |
+|---|---|
+| DevKitC 3V3 | Module LV |
+| DevKitC 5V | Module HV, HT16K33 VCC, capacitor + |
+| DevKitC GND | Module GND, HT16K33 GND, capacitor − |
+| Bus SDA (3.3 V) | Module A1 |
+| Bus SCL (3.3 V) | Module A2 |
+| Module B1 | HT16K33 SDA |
+| Module B2 | HT16K33 SCL |
 
 ## I2C bus
 
@@ -92,10 +114,10 @@ Every chip takes 3.3 V from the DevKitC 3V3 pin and ground from a GND pin. Each 
 | PCF8575 | 0x22 | Ranks 5 and 6 | Read 2 |
 | PCF8575 | 0x23 | Ranks 7 and 8 | Read 2 |
 | SSD1306 | 0x3C | Display | Write 512 + commands on a text change |
-| HT16K33 | 0x70 | LEDs | Write 17 on a highlight change |
+| HT16K33 | 0x70 | LEDs, on the 5 V side of the level shifter | Write 17 on a highlight change |
 
 - Bus: `machine.I2C(0, sda=Pin(1), scl=Pin(2), freq=400_000)`.
-- Pull-ups: add none. Each breakout module carries its own 10 kΩ pull-ups; six modules in parallel give 1.67 kΩ, which sinks 2.0 mA at 3.3 V, inside the I2C limit of 3 mA but with little margin. Remove the pull-up resistors from two or three modules so the total is 2.5 to 3.3 kΩ. With 3.3 kΩ and 200 pF of wire the rise time is about 560 ns, inside the 100 kHz limit of 1000 ns; for 400 kHz (300 ns limit) keep the total near 2 kΩ or shorten the wires.
+- Pull-ups: add none. Each breakout module carries its own 10 kΩ pull-ups. On the 3.3 V side the four PCF8575 modules, the OLED, and the level shifter LV side give 1.67 kΩ in parallel, which sinks 2.0 mA, inside the I2C limit of 3 mA but with little margin. Remove the pull-up resistors from two or three of the PCF8575 modules so the total is 2.5 to 3.3 kΩ. The 5 V side has only the level shifter HV pull-ups and the HT16K33 breakout's own: fine as they are. With 3.3 kΩ and 200 pF of wire the rise time is about 560 ns, inside the 100 kHz limit of 1000 ns; for 400 kHz (300 ns limit) keep the total near 2 kΩ or shorten the wires.
 - Wire length: the bus runs under the board, under 1 m in total. Start at 400 kHz; drop to 100 kHz if a scan is unreliable. At 100 kHz the four reed reads take 1.1 ms and a display frame 46 ms, still inside the budget.
 - First test after wiring: `i2c.scan()` returns `[32, 33, 34, 35, 60, 112]`.
 
@@ -115,7 +137,7 @@ Every chip takes 3.3 V from the DevKitC 3V3 pin and ground from a GND pin. Each 
 | personality | 18 | |
 | strength | 8 | |
 | think_time | 9 | |
-| Status LED | 38 | Onboard WS2812 RGB LED on board v1.1 (GPIO 48 on v1.0). Driven with `neopixel.NeoPixel(Pin(38), 1)`. Wi-Fi state. |
+| Status LED | 38 | Onboard WS2812 RGB LED on Espressif board v1.1 (GPIO 48 on v1.0; check the Waveshare wiki for its pin). Driven with `neopixel.NeoPixel(Pin(38), 1)`. Wi-Fi state. |
 
 Pins to avoid: 0, 3, 45, 46 (strapping pins), 19 and 20 (USB), 26 to 37 (flash and PSRAM), 43 and 44 (UART0 REPL).
 
@@ -156,7 +178,7 @@ Each button connects one GPIO to ground. The pin uses the internal pull-up, so a
 
 ## LEDs
 
-The HT16K33 drives a 16 × 8 matrix: ROW0 to ROW15 are current sources (anodes) and COM0 to COM7 are sinks (cathodes). The chip scans the 8 COM lines one at a time at 1/9 duty. The ROW outputs are current sources, so the LEDs need no series resistors. The datasheet (DC characteristics, IOH1) specifies them only at VDD = 5 V: 20 to 40 mA (25 typical) with 2 V across the driver, 25 to 50 mA (30 typical) with 3 V across it, ±5 %. At 3.3 V a red LED (about 1.9 V) leaves 1.4 V across the driver, below every test condition, so the current is unspecified and lower. Stage 3 of the test order measures the brightness and decides between 3.3 V and the 5 V fallback.
+The HT16K33 drives a 16 × 8 matrix: ROW0 to ROW15 are current sources (anodes) and COM0 to COM7 are sinks (cathodes). The chip scans the 8 COM lines one at a time at 1/9 duty. The ROW outputs are current sources, so the LEDs need no series resistors. The datasheet (DC characteristics, IOH1) specifies them at VDD = 5 V: 20 to 40 mA (25 typical) with 2 V across the driver, 25 to 50 mA (30 typical) with 3 V across it, ±5 %. With a red LED (about 1.9 V) at 5 V the driver has about 2.8 V, inside the specified range, so each lit LED gets about 25 to 30 mA pulses and about 3 mA average. The 16-step dimming turns it down if it is too bright.
 
 Corner grid. Corner `(f, r)` has file index `f` = 0 to 8 (0 at the left edge of the a-file) and rank index `r` = 0 to 8 (0 at the bottom edge of rank 1). Square `(x, y)` with file `x` = 0 to 7 and rank `y` = 0 to 7 has the corners `(x, y)`, `(x + 1, y)`, `(x, y + 1)`, `(x + 1, y + 1)`.
 
@@ -215,7 +237,7 @@ After each controller call the loop applies the `Output`: display text to the di
 
 ## Start-up sequence
 
-1. Power on. The DevKitC regulator gives 3.3 V. The PCF8575 pins come up high (inputs). The HT16K33 comes up with the oscillator off (LEDs off). The OLED is blank.
+1. Power on. The DevKitC 5V pin carries the USB 5 V to the HT16K33, and the regulator gives 3.3 V to the rest. The PCF8575 pins come up high (inputs). The HT16K33 comes up with the oscillator off (LEDs off). The OLED is blank.
 2. MicroPython boots `main.py`. The loop creates the I2C bus and runs `i2c.scan()`. If a PCF8575 address is missing, the display (if present) shows `I2C FAULT xx` and the loop stops: the game cannot run without the sensors. A missing HT16K33 or SSD1306 goes to the event log and the loop continues without that output.
 3. The loop writes `b"\xff\xff"` to each PCF8575, sends the HT16K33 start-up commands with the blank frame, and initialises the OLED.
 4. The loop reads the settings and the saved game from flash and calls `load_settings`, then `load_game`.
@@ -249,7 +271,7 @@ After each controller call the loop applies the `Output`: display text to the di
 
 Order 1 holds everything for stages 1 to 5 of the test order. Order 2 holds the bulk parts for stage 6, after stages 3 and 4 have confirmed the LED type and the reed switch type. The owner's initial set must hold at least 8 reed switches, 8 magnets, and 10 LEDs for stages 3 to 5.
 
-Order 1: ESP32-S3-DevKitC-1-N8R8; 4 × PCF8575 breakout module; SSD1306 OLED 128 × 32; USB-A 5 V 2 A charger and USB-A to USB-C cable; 10 × 100 nF; 2 × 12-way pre-crimped Dupont ribbon. The BSS138 module only if stage 3 fails.
+Order 1: ESP32-S3-DevKitC-1-N16R8 or Waveshare ESP32-S3-DEV-KIT-N8R8 with headers; 4 × PCF8575 breakout module; SSD1306 OLED 128 × 32; 1 × BSS138 level shifter module; 1 × 100 µF electrolytic; 10 × 100 nF; USB-A 5 V 2 A charger and USB-A to USB-C cable; 2 × 12-way pre-crimped Dupont ribbon; a USB power meter (optional, for stage 5).
 
 Order 2 (quantities to own in total): 72 reed switches (Standex-Meder 10 W from CPC, same as the trial set), 40 magnets of the size that stage 4 selects (20 of each size are in hand, so 20 more of one size), 100 red 3 mm LEDs, 2 stripboards, 10 m bare tinned copper wire 0.6 mm, 10 m enamelled copper wire 0.5 mm, hook-up wire. Same reed, magnet, and LED types as the ones that passed stages 3 and 4.
 
@@ -259,9 +281,9 @@ No resistors: the HT16K33 sets the LED current and the modules carry the I2C pul
 
 1. DevKitC alone: flash MicroPython, join Wi-Fi, run the controller tests with `mpremote` (PLAN.md step 9). Confirm that the board powers up from the charger and cable you will use in the board, not only from the computer.
 2. Add the OLED: show `HELLO`.
-3. Add the HT16K33 with one red LED on ROW0 and COM0 at 3.3 V: judge the brightness through a 3 mm hole in a scrap of the board top. Decide 3.3 V or the 5 V fallback here.
+3. Add the level shifter, the 100 µF capacitor, and the HT16K33 at 5 V with one red LED on ROW0 and COM0: confirm `i2c.scan()` sees 0x70 through the shifter, light the LED, and pick the dimming step that looks right through a 3 mm hole in a scrap of the board top.
 4. Add one PCF8575 with 8 reed switches and 8 magnets on a scrap rank: find the reed offset at which a piece closes the switch from every position inside its square and not from the next square, then watch the bytes in the REPL and confirm the 20 ms and 150 ms timing.
-5. Add the 9 LEDs of one corner row and the 10 buttons: run `esp32/main.py` with the controller and play the first moves of a game on the scrap rank against `pibot`.
+5. Add the 9 LEDs of one corner row and the 10 buttons: run `esp32/main.py` with the controller and play the first moves of a game on the scrap rank against `pibot`. With a USB power meter on the cable, confirm the draw stays under 1 A peak and near 0.2 A average.
 6. Full board: 64 reeds, 81 LEDs, stripboard. Run a full game.
 
 ## Firmware
