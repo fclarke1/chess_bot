@@ -5,7 +5,7 @@ This document lists the electronic parts of the board and describes how they tal
 ## Decisions
 
 - DECISION (2026-12-31): one power source, two rails. A USB 5 V 2 A charger with a USB-A to USB-C cable powers the ESP32-S3-DevKitC-1. (A USB-C to USB-C cable may give no power: the DevKitC-1 may lack the CC pull-down resistors that a USB-C charger needs. Test it at stage 1.) The onboard regulator gives 3.3 V to the ESP32, the PCF8575 modules, and the OLED. The HT16K33 takes 5 V from the DevKitC 5V pin, inside its 4.5 to 5.5 V datasheet range, behind a BSS138 bidirectional I2C level shifter module. A 100 µF electrolytic capacitor on the 5 V rail next to the HT16K33 supplies the LED scan pulses. Reasons: the LED current is then in spec (25 mA pulses, full brightness), and it comes from the 5 V rail, so the 3.3 V regulator peak falls from 730 mA to 530 mA against its 800 mA rating. Cost: one module, one capacitor, 14 joints, four extra wires. The 3.3 V-only option (HT16K33 below its minimum voltage, dimmer, untested current) was rejected.
-- Microcontroller: an ESP32-S3-DevKitC-1 board or a pin-compatible copy. Espressif's own N8R8 variant is end of life at DigiKey and Mouser (2026-12-31). Buy either the Espressif ESP32-S3-DevKitC-1-N16R8 (16 MB flash, 8 MB PSRAM, same pinout) or the Waveshare ESP32-S3-DEV-KIT-N8R8 with headers (same ESP32-S3-WROOM-1-N8R8 module, same pinout, The Pi Hut). Both run the same MicroPython build. The QT Py ESP32-S3 stays as a spare. With PSRAM, the 100 KB heap target in ARCHITECTURE.md is a lower bound, not a limit.
+- Microcontroller: an ESP32-S3-DevKitC-1 board or a pin-compatible copy. Espressif's own N8R8 variant is end of life at DigiKey and Mouser (2026-12-31). Buy the Espressif ESP32-S3-DevKitC-1-N32R16V (board v1.1, ESP32-S3-WROOM-2 module, 32 MB flash, 16 MB octal PSRAM, same pinout; Mouser stocks it, DigiKey UK lists it on backorder) or, as a second choice, the Waveshare ESP32-S3-DEV-KIT-N8R8 with headers (ESP32-S3-WROOM-1-N8R8, same pinout, The Pi Hut, often sold out). Both have octal PSRAM, so GPIO 35 to 37 are taken, as the pin plan already assumes, and both need the `SPIRAM_OCT` MicroPython variant. The QT Py ESP32-S3 stays as a spare. With PSRAM, the 100 KB heap target in ARCHITECTURE.md is a lower bound, not a limit.
 - Reed switches: 64, one per square, read by four PCF8575 I2C expanders. Each chip reads two ranks and returns 2 bytes with no register setup. The MCP23017 was rejected: since datasheet revision D (June 2022) Microchip lists GPA7 and GPB7 as output only, so the chip has 14 inputs, not 16. An 8 × 8 diode matrix on 16 GPIO was rejected: it saves 4 modules and about 12 joints but adds 64 diodes with a polarity, a scan loop, and uses 16 GPIO.
 - Buttons: 10, each on one ESP32 GPIO with the internal pull-up.
 - LEDs: 81 single-colour 3 mm LEDs, one at each square corner (9 × 9 grid), driven by the HT16K33 LED matrix driver over I2C. Addressable RGB LEDs were rejected: 4 legs per LED (324 joints against 162), a 5 V data line, and a chain that stops at a dead LED.
@@ -46,28 +46,30 @@ Data flow: reed switches → PCF8575 → sensor driver → occupancy map → con
 
 | Part | Qty | Have | What it is for |
 |---|---|---|---|
-| ESP32-S3-DevKitC-1-N16R8 (Espressif, DigiKey or Mouser) or Waveshare ESP32-S3-DEV-KIT-N8R8 with headers (The Pi Hut) | 1 | No | Runs the controller and the drivers. Talks to `pibot` over Wi-Fi. The N8R8 Espressif board is end of life. |
-| PCF8575 breakout module, 16-bit I2C expander | 4 | No | Reads the 64 reed switches, 16 per module. Returns the occupancy map as 8 bytes. Addresses 0x20 to 0x23 by the A0 to A2 jumpers. Must be the PCF8575 (2.5 to 5.5 V), not the PCF8575C (4.5 V minimum). |
+| ESP32-S3 DevKitC-1 copy, module marked ESP32-S3-N16R8 (16 MB flash, 8 MB octal PSRAM), pre-soldered headers, eBay | 1 | Ordered 2026-12-31 | Runs the controller and the drivers. Talks to `pibot` over Wi-Fi. The N8R8, N8R2, N16, and N32R8V Espressif boards are obsolete; the N16R8 is on backorder. |
+| Adafruit PCF8575 breakout (5611), 16-bit I2C expander, STEMMA QT, address by solder jumpers | 4 | Ordered 2026-12-31 | Reads the 64 reed switches, 16 per module. Returns the occupancy map as 8 bytes. Addresses 0x20 to 0x23 by the A0 to A2 jumpers. Must be the PCF8575 (2.5 to 5.5 V), not the PCF8575C (4.5 V minimum). |
 | Reed switch, normally open, glass, about 2 × 14 mm, 10 to 15 AT | 72 | Trial set | One under each square. Closes when a piece with a magnet stands on it. 64 plus spares. Do not bend the leads at the glass body. |
 | Neodymium disc magnet, 6 × 2 mm or 10 × 3 mm, N42 | 40 | Trial set, 20 of each size | One in the base of each piece. 32 plus spares for promotion pieces. Stage 4 selects the size. |
 | HT16K33 breakout | 1 | Yes | Drives the 81 corner LEDs over I2C. Constant current, so no resistors. Address 0x70. |
-| LED, 3 mm, diffused, red, 2000 mcd or more | 100 | Trial set | One at each square corner, flush in a 3 mm hole. Shows the highlight. 81 plus spares. Red, so the matrix stays well inside the driver's voltage headroom. |
-| SSD1306 OLED, 128 × 32, I2C | 1 | No | The display: one line of 16 characters. Address 0x3C. |
+| LED, 3 mm, diffused, red, 100 mcd or more at 20 mA, viewing angle 40° or wider (for example Kingbright WP7104SRD/D, 150 mcd, 40°) | 100 | Trial set | One at each square corner, flush in a 3 mm hole. Shows the highlight. 81 plus spares. Red, so the matrix stays well inside the driver's voltage headroom. |
+| Adafruit SSD1306 OLED, 128 × 32, I2C (4440) | 1 | Ordered 2026-12-31 | The display: one line of 16 characters. Address 0x3C. |
 | Push button | 10 | Yes | confirm, undo, promote_q, promote_r, promote_b, promote_n, side, personality, strength, think_time. One GPIO each. |
-| USB charger, 5 V 2 A, USB-A socket, and a USB-A to USB-C cable under 1 m | 1 | Check | Powers everything through the DevKitC USB port. |
-| Capacitor, 100 nF ceramic | 6 | Check | One next to each chip supply pin. Modules usually carry one already. |
+| USB charger, 5 V 2 A, USB-A socket, and a USB-A to USB-C cable under 1 m | 1 | Check the drawer | Powers everything through the DevKitC USB port. |
+| Capacitor, 100 nF ceramic (KEMET C320C104K5R5TA) | 10 | Ordered 2026-12-31 | One next to each chip supply pin. Modules usually carry one already. |
 | Stripboard or perfboard | some | No | Holds the 64 reed wire joints and the modules. A breadboard is too small. |
 | Hook-up wire, 22 to 24 AWG, plus bare tinned bus wire and enamelled bus wire | 1 roll each | Check | Bus wires for the reed grounds and the LED matrix; bare in one direction, enamelled in the other, so the wires cross without a short. |
-| Pre-crimped Dupont ribbon, female, 1 × 12 way | 2 | No | I2C, 3V3, GND, and the 10 button lines to the DevKitC header with no solder at the ESP32 end. |
+| Pre-crimped Dupont ribbon, female to female, 40 way, 150 mm (Adafruit 3141), split as needed | 2 | Ordered 2026-12-31 | I2C, 3V3, GND, and the 10 button lines to the DevKitC header with no solder at the ESP32 end. |
 | Raspberry Pi 4, 4 GB | 1 | Yes | Runs Rodent IV in Docker at `pibot:8030`. |
-| BSS138 bidirectional I2C level shifter module, 4 channel | 1 | No | Joins the 3.3 V I2C bus to the HT16K33 at 5 V. Two of its four channels used. |
-| Capacitor, 100 µF electrolytic, 10 V or more | 1 | Check | On the 5 V rail next to the HT16K33. Supplies the LED scan pulses. |
+| Adafruit BSS138 bidirectional I2C level shifter (757), 4 channel | 1 | Ordered 2026-12-31 | Joins the 3.3 V I2C bus to the HT16K33 at 5 V. Two of its four channels used. |
+| Capacitor, 100 µF electrolytic, 16 V (Panasonic ECA-1CM101) | 1 | Ordered 2026-12-31 | On the 5 V rail next to the HT16K33. Supplies the LED scan pulses. |
 | SN74HCT245N | 0 | Yes (2) | Not needed. |
 | QT Py ESP32-S3 | 0 | Yes | Not needed. Spare. |
 
 Test 5 reed switches and 5 magnets through the board top before the bulk order.
 
-Purchases so far (trial sets):
+Order 1 was bought on 2026-12-31: the board from eBay, the rest from Mouser UK (Adafruit 5611 × 4, Adafruit 4440, Adafruit 757, Panasonic ECA-1CM101, KEMET 100 nF × 10, Adafruit 3141 × 2). The 100 red 3 mm LEDs were not bought and stay in order 2. Whether the USB power meter was in the Mouser order is not recorded.
+
+Purchases before order 1 (trial sets):
 
 | Part | Source | Detail |
 |---|---|---|
@@ -271,9 +273,9 @@ After each controller call the loop applies the `Output`: display text to the di
 
 Order 1 holds everything for stages 1 to 5 of the test order. Order 2 holds the bulk parts for stage 6, after stages 3 and 4 have confirmed the LED type and the reed switch type. The owner's initial set must hold at least 8 reed switches, 8 magnets, and 10 LEDs for stages 3 to 5.
 
-Order 1: ESP32-S3-DevKitC-1-N16R8 or Waveshare ESP32-S3-DEV-KIT-N8R8 with headers; 4 × PCF8575 breakout module; SSD1306 OLED 128 × 32; 1 × BSS138 level shifter module; 1 × 100 µF electrolytic; 10 × 100 nF; USB-A 5 V 2 A charger and USB-A to USB-C cable; 2 × 12-way pre-crimped Dupont ribbon; a USB power meter (optional, for stage 5).
+Order 1 (bought 2026-12-31): ESP32-S3 DevKitC-1 copy N16R8 with headers (eBay); 4 × Adafruit PCF8575 breakout; Adafruit SSD1306 OLED 128 × 32; Adafruit BSS138 level shifter; 100 µF electrolytic; 10 × 100 nF; 2 × 40-way Dupont ribbon (Mouser UK). Still to source from the drawer: the USB-A 5 V 2 A charger and the USB-A to USB-C cable.
 
-Order 2 (quantities to own in total): 72 reed switches (Standex-Meder 10 W from CPC, same as the trial set), 40 magnets of the size that stage 4 selects (20 of each size are in hand, so 20 more of one size), 100 red 3 mm LEDs, 2 stripboards, 10 m bare tinned copper wire 0.6 mm, 10 m enamelled copper wire 0.5 mm, hook-up wire. Same reed, magnet, and LED types as the ones that passed stages 3 and 4.
+Order 2 (quantities to own in total): 72 reed switches (Standex-Meder 10 W from CPC, same as the trial set), 40 magnets of the size that stage 4 selects (20 of each size are in hand, so 20 more of one size), 100 red 3 mm LEDs (Kingbright WP7104SRD/D or equivalent, Mouser; not yet bought), 2 stripboards, 10 m bare tinned copper wire 0.6 mm, 10 m enamelled copper wire 0.5 mm, hook-up wire. Same reed, magnet, and LED types as the ones that passed stages 3 and 4.
 
 No resistors: the HT16K33 sets the LED current and the modules carry the I2C pull-ups.
 
@@ -288,4 +290,4 @@ No resistors: the HT16K33 sets the LED current and the modules carry the I2C pul
 
 ## Firmware
 
-Official MicroPython `ESP32_GENERIC_S3` build, SPIRAM variant, flashed with `esptool`. The controller goes to `/lib` as `.mpy` files (see [PLAN.md](./PLAN.md), step 8). Drivers: `ssd1306` from `micropython-lib`; the PCF8575 and HT16K33 drivers are a few lines of `i2c.readfrom` and `i2c.writeto` each, as shown above.
+Official MicroPython `ESP32_GENERIC_S3` build, `SPIRAM_OCT` variant (the boards above have octal PSRAM; the plain `SPIRAM` variant is for quad PSRAM and does not boot on them), flashed with `esptool`. The controller goes to `/lib` as `.mpy` files (see [PLAN.md](./PLAN.md), step 8). Drivers: `ssd1306` from `micropython-lib`; the PCF8575 and HT16K33 drivers are a few lines of `i2c.readfrom` and `i2c.writeto` each, as shown above.
